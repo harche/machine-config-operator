@@ -3,6 +3,7 @@ package containerruntimeconfig
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -1047,7 +1048,26 @@ func ownerReferenceCredentialProviderConfig(credentialProviderConfig *apicfgv1.C
 	}
 }
 
-func policyItemFromSpec(policy apicfgv1.ImageSigstoreVerificationPolicy) (signature.PolicyRequirement, error) {
+// policyCertificates is rebuilt on every reconciliation. Only bundles referenced
+// by active policies are included, so the daemon can remove unreferenced files.
+type policyCertificates map[string][]byte
+
+func (certs policyCertificates) add(data []byte) string {
+	path := filepath.Join(constants.ImagePolicyCertsDir, fmt.Sprintf("%x.pem", sha256.Sum256(data)))
+	certs[path] = data
+	return path
+}
+
+func (certs policyCertificates) files() []generatedConfigFile {
+	files := make([]generatedConfigFile, 0, len(certs))
+	for path, data := range certs {
+		files = append(files, generatedConfigFile{filePath: path, data: data})
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].filePath < files[j].filePath })
+	return files
+}
+
+func policyItemFromSpec(policy apicfgv1.ImageSigstoreVerificationPolicy, certs policyCertificates) (signature.PolicyRequirement, error) {
 	var (
 		sigstorePolicyRequirement signature.PolicyRequirement
 		signedIdentity            signature.PolicyReferenceMatch
@@ -1062,7 +1082,7 @@ func policyItemFromSpec(policy apicfgv1.ImageSigstoreVerificationPolicy) (signat
 		}
 	case apicfgv1.FulcioCAWithRekorRootOfTrust:
 		fulcioOptions := []signature.PRSigstoreSignedFulcioOption{}
-		fulcioOptions = append(fulcioOptions, signature.PRSigstoreSignedFulcioWithCAData(policy.RootOfTrust.FulcioCAWithRekor.FulcioCAData),
+		fulcioOptions = append(fulcioOptions, signature.PRSigstoreSignedFulcioWithCAPath(certs.add(policy.RootOfTrust.FulcioCAWithRekor.FulcioCAData)),
 			signature.PRSigstoreSignedFulcioWithOIDCIssuer(policy.RootOfTrust.FulcioCAWithRekor.FulcioSubject.OIDCIssuer),
 			signature.PRSigstoreSignedFulcioWithSubjectEmail(policy.RootOfTrust.FulcioCAWithRekor.FulcioSubject.SignedEmail))
 
@@ -1073,9 +1093,9 @@ func policyItemFromSpec(policy apicfgv1.ImageSigstoreVerificationPolicy) (signat
 		signedOptions = append(signedOptions, signature.PRSigstoreSignedWithFulcio(prSigstoreSignedFulcio), signature.PRSigstoreSignedWithRekorPublicKeyData(policy.RootOfTrust.FulcioCAWithRekor.RekorKeyData))
 	case apicfgv1.PKIRootOfTrust:
 		pkiOptions := []signature.PRSigstoreSignedPKIOption{}
-		pkiOptions = append(pkiOptions, signature.PRSigstoreSignedPKIWithCARootsData(policy.RootOfTrust.PKI.CertificateAuthorityRootsData))
+		pkiOptions = append(pkiOptions, signature.PRSigstoreSignedPKIWithCARootsPath(certs.add(policy.RootOfTrust.PKI.CertificateAuthorityRootsData)))
 		if len(policy.RootOfTrust.PKI.CertificateAuthorityIntermediatesData) > 0 {
-			pkiOptions = append(pkiOptions, signature.PRSigstoreSignedPKIWithCAIntermediatesData(policy.RootOfTrust.PKI.CertificateAuthorityIntermediatesData))
+			pkiOptions = append(pkiOptions, signature.PRSigstoreSignedPKIWithCAIntermediatesPath(certs.add(policy.RootOfTrust.PKI.CertificateAuthorityIntermediatesData)))
 		}
 		if policy.RootOfTrust.PKI.PKICertificateSubject.Email != "" {
 			pkiOptions = append(pkiOptions, signature.PRSigstoreSignedPKIWithSubjectEmail(policy.RootOfTrust.PKI.PKICertificateSubject.Email))

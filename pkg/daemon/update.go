@@ -622,6 +622,7 @@ func calculatePostConfigChangeActionFromMCDiffs(diffFileSet []string) (actions [
 	}
 	dirsPostConfigChangeActionReloadCrio := []string{
 		constants.SigstoreRegistriesConfigDir,
+		constants.ImagePolicyCertsDir,
 	}
 
 	actions = []string{postConfigChangeActionNone}
@@ -2212,7 +2213,7 @@ func (dn *Daemon) deleteStaleData(oldIgnConfig, newIgnConfig ign3types.Config) e
 		caBundleFilePath,
 		cloudCABundleFilePath,
 	}
-	for _, f := range oldIgnConfig.Storage.Files {
+	for _, f := range orderPolicyCerts(oldIgnConfig.Storage.Files, policyCertsLast) {
 		if _, ok := newFileSet[f.Path]; ok {
 			continue
 		}

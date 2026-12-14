@@ -526,6 +526,19 @@ func verifyRegistriesConfigAndPolicyJSONContents(t *testing.T, mc *mcfgv1.Machin
 	ignCfg, err := ctrlcommon.ParseAndConvertConfig(mc.Spec.Config.Raw)
 	require.NoError(t, err)
 
+	certs := make(policyCertificates)
+	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies(clusterImagePolicies, imagePolicies, nil, certs)
+	require.NoError(t, err)
+	require.GreaterOrEqual(t, len(ignCfg.Storage.Files), len(certs))
+	for i, expected := range certs.files() {
+		file := ignCfg.Storage.Files[i]
+		require.Equal(t, expected.filePath, file.Path)
+		data, err := ctrlcommon.DecodeIgnitionFileContents(file.Contents.Source, file.Contents.Compression)
+		require.NoError(t, err)
+		require.Equal(t, expected.data, data)
+	}
+	ignCfg.Storage.Files = ignCfg.Storage.Files[len(certs):]
+
 	switch {
 	case opts.verifyImagePoliciesRegistriesConfig && opts.verifyPolicyJSON && opts.verifySearchRegsDropin && opts.verifyNamedpacedPolicyJSONs:
 		require.Len(t, ignCfg.Storage.Files, 4+opts.numberOfImagePolicyNamespaces)
@@ -553,9 +566,6 @@ func verifyRegistriesConfigAndPolicyJSONContents(t *testing.T, mc *mcfgv1.Machin
 	registriesConf, err := ctrlcommon.DecodeIgnitionFileContents(regfile.Contents.Source, regfile.Contents.Compression)
 	require.NoError(t, err)
 	assert.Equal(t, string(expectedRegistriesConf), string(registriesConf))
-
-	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies(clusterImagePolicies, imagePolicies, nil)
-	require.NoError(t, err)
 
 	// Validate the policy.json contents if a change is expected from the tests
 	if opts.verifyPolicyJSON {

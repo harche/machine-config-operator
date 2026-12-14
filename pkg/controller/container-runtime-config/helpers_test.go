@@ -673,7 +673,7 @@ func imagePolicyTestCRs() map[string]apicfgv1.ImagePolicy {
 
 func TestUpdatePolicyJSON(t *testing.T) {
 	testClusterImagePolicyCR := clusterImagePolicyTestCRs()["test-cr0"]
-	expectSigRequirement, policyerr := policyItemFromSpec(testClusterImagePolicyCR.Spec.Policy)
+	expectSigRequirement, policyerr := policyItemFromSpec(testClusterImagePolicyCR.Spec.Policy, policyCertificates{})
 	require.NoError(t, policyerr)
 
 	templateConfig := signature.Policy{
@@ -871,7 +871,7 @@ func TestUpdatePolicyJSON(t *testing.T) {
 			)
 
 			if tt.clusterimagepolicy != nil {
-				clusterImagePolicies, _, policyerr = getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{tt.clusterimagepolicy}, nil, nil)
+				clusterImagePolicies, _, policyerr = getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{tt.clusterimagepolicy}, nil, nil, policyCertificates{})
 				require.NoError(t, policyerr)
 			}
 			got, err := updatePolicyJSON(templateBytes, tt.blocked, tt.allowed, "release-reg.io/image/release", clusterImagePolicies)
@@ -1917,13 +1917,13 @@ func TestGetValidScopePolicies(t *testing.T) {
 
 	clusterTestCR0 := clusterImagePolicyTestCRs()["test-cr0"]
 	clusterTestCR1 := clusterImagePolicyTestCRs()["test-cr1"]
-	clusterPolicyreq0, err := policyItemFromSpec(clusterTestCR0.Spec.Policy)
+	clusterPolicyreq0, err := policyItemFromSpec(clusterTestCR0.Spec.Policy, policyCertificates{})
 	require.NoError(t, err)
-	clusterPolicyreq1, err := policyItemFromSpec(clusterTestCR1.Spec.Policy)
+	clusterPolicyreq1, err := policyItemFromSpec(clusterTestCR1.Spec.Policy, policyCertificates{})
 	require.NoError(t, err)
 
 	imgPolicyTestCR0 := imagePolicyTestCRs()["test-cr0"]
-	imagePolicyreq0, err := policyItemFromSpec(imgPolicyTestCR0.Spec.Policy)
+	imagePolicyreq0, err := policyItemFromSpec(imgPolicyTestCR0.Spec.Policy, policyCertificates{})
 	require.NoError(t, err)
 
 	tests := []testcase{
@@ -1955,7 +1955,7 @@ func TestGetValidScopePolicies(t *testing.T) {
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			gotScopePolicies, gotScopeNamespacePolicies, err := getValidScopePolicies(test.clusterImagePolicyCRs, test.imagePolicyCRs, nil)
+			gotScopePolicies, gotScopeNamespacePolicies, err := getValidScopePolicies(test.clusterImagePolicyCRs, test.imagePolicyCRs, nil, policyCertificates{})
 			require.Equal(t, test.errorExpected, err != nil)
 			if !test.errorExpected {
 				require.Equal(t, test.expectedScopePolicies, gotScopePolicies)
@@ -1976,14 +1976,14 @@ func TestGenerateSigstoreRegistriesConfig(t *testing.T) {
 	testClusterImagePolicyCR2 := clusterImagePolicyTestCRs()["test-cr2"]
 	testImagePolicyCR1 := imagePolicyTestCRs()["test-cr1"]
 
-	clusterScopePolicies, _, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testClusterImagePolicyCR2}, nil, nil)
+	clusterScopePolicies, _, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testClusterImagePolicyCR2}, nil, nil, policyCertificates{})
 	require.NoError(t, err)
 
-	_, scopeNamespacePolicies, err := getValidScopePolicies(nil, []*apicfgv1.ImagePolicy{&testImagePolicyCR1}, nil)
+	_, scopeNamespacePolicies, err := getValidScopePolicies(nil, []*apicfgv1.ImagePolicy{&testImagePolicyCR1}, nil, policyCertificates{})
 	require.NoError(t, err)
 
 	testImagePolicyCR0 := imagePolicyTestCRs()["test-cr0"]
-	niMirrorClusterScopePolicies, noMirrorScopeNamespacePolicies, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testClusterImagePolicyCR2}, []*apicfgv1.ImagePolicy{&testImagePolicyCR0}, nil)
+	niMirrorClusterScopePolicies, noMirrorScopeNamespacePolicies, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testClusterImagePolicyCR2}, []*apicfgv1.ImagePolicy{&testImagePolicyCR0}, nil, policyCertificates{})
 	require.NoError(t, err)
 
 	type testcase struct {
@@ -2144,7 +2144,7 @@ func TestGeneratePolicyJSON(t *testing.T) {
 					  {
 						"type": "sigstoreSigned",
 						"fulcio": {
-						  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+						  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 						  "oidcIssuer": "https://OIDC.example.com",
 						  "subjectEmail": "test-user@example.com"
 						},
@@ -2160,8 +2160,8 @@ func TestGeneratePolicyJSON(t *testing.T) {
                       {
 					    "type": "sigstoreSigned",
                         "pki": {
-						  "caRootsData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
-						  "caIntermediatesData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
+						  "caRootsPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
+						  "caIntermediatesPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
 						  "subjectEmail": "test-user@example.com",
 						  "subjectHostname": "my-host.example.com"
 						},
@@ -2176,7 +2176,7 @@ func TestGeneratePolicyJSON(t *testing.T) {
 				  {
 					"type": "sigstoreSigned",
 					"fulcio": {
-					  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+					  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 					  "oidcIssuer": "https://OIDC.example.com",
 					  "subjectEmail": "test-user@example.com"
 					},
@@ -2192,8 +2192,8 @@ func TestGeneratePolicyJSON(t *testing.T) {
                   {
 					"type": "sigstoreSigned",
 					"pki": {
-					  "caRootsData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
-					  "caIntermediatesData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
+					  "caRootsPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
+					  "caIntermediatesPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
 					  "subjectEmail": "test-user@example.com",
 					  "subjectHostname": "my-host.example.com"
 					},
@@ -2214,7 +2214,7 @@ func TestGeneratePolicyJSON(t *testing.T) {
 		  }
 	`)
 
-	clusterScopePolicies, _, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testImagePolicyCR0, &testImagePolicyCR3}, nil, nil)
+	clusterScopePolicies, _, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testImagePolicyCR0, &testImagePolicyCR3}, nil, nil, policyCertificates{})
 	require.NoError(t, err)
 
 	templateConfig := signature.Policy{
@@ -2394,7 +2394,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 					  {
 						"type": "sigstoreSigned",
 						"fulcio": {
-						  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+						  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 						  "oidcIssuer": "https://OIDC.example.com",
 						  "subjectEmail": "test-user@example.com"
 						},
@@ -2434,7 +2434,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 					  {
 						"type": "sigstoreSigned",
 						"fulcio": {
-						  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+						  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 						  "oidcIssuer": "https://OIDC.example.com",
 						  "subjectEmail": "test-user@example.com"
 						},
@@ -2492,7 +2492,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 				  {
 					"type": "sigstoreSigned",
 					"fulcio": {
-					  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+					  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 					  "oidcIssuer": "https://OIDC.example.com",
 					  "subjectEmail": "test-user@example.com"
 					},
@@ -2539,8 +2539,8 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
                   {
 					"type": "sigstoreSigned",
 					"pki": {
-					  "caRootsData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
-					  "caIntermediatesData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
+					  "caRootsPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
+					  "caIntermediatesPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
 					  "subjectEmail": "test-user@example.com",
 					  "subjectHostname": "my-host.example.com"
 					},
@@ -2555,7 +2555,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 				  {
 					"type": "sigstoreSigned",
 					"fulcio": {
-					  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+					  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 					  "oidcIssuer": "https://OIDC.example.com",
 					  "subjectEmail": "test-user@example.com"
 					},
@@ -2602,8 +2602,8 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
                   {
 					"type": "sigstoreSigned",
 					"pki": {
-					  "caRootsData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
-					  "caIntermediatesData": "LS0tLS1CRUdJTiBDRVJUSUZJQ0FURS0tLS0tCk1JSUJBVEE9Ci0tLS0tRU5EIENFUlRJRklDQVRFLS0tLS0=",
+					  "caRootsPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
+					  "caIntermediatesPath": "/etc/containers/image-policy-certs.d/7c1478557c4a771d43c01f3eec7d45c1082ed8e8e2167ce487d04bc0160ab897.pem",
 					  "subjectEmail": "test-user@example.com",
 					  "subjectHostname": "my-host.example.com"
 					},
@@ -2637,7 +2637,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 				  {
 					"type": "sigstoreSigned",
 					"fulcio": {
-					  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+					  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 					  "oidcIssuer": "https://OIDC.example.com",
 					  "subjectEmail": "test-user@example.com"
 					},
@@ -2686,7 +2686,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 				  {
 					"type": "sigstoreSigned",
 					"fulcio": {
-					  "caData": "dGVzdC1jYS1kYXRhLWRhdGE=",
+					  "caPath": "/etc/containers/image-policy-certs.d/ccf2ddaf889601727ae6154560c50a913ad83f148c0d6783e66ce59bbbe0c9f0.pem",
 					  "oidcIssuer": "https://OIDC.example.com",
 					  "subjectEmail": "test-user@example.com"
 					},
@@ -2746,7 +2746,7 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 		testImagePolicyCR3.ObjectMeta.Namespace: expectTest1namespacedPolicy,
 	}
 
-	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testImagePolicyCR0, &testImagePolicyCR1}, []*apicfgv1.ImagePolicy{&testImagePolicyCR2, &testImagePolicyCR3, &testImagePolicyCR4}, nil)
+	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies([]*apicfgv1.ClusterImagePolicy{&testImagePolicyCR0, &testImagePolicyCR1}, []*apicfgv1.ImagePolicy{&testImagePolicyCR2, &testImagePolicyCR3, &testImagePolicyCR4}, nil, policyCertificates{})
 	require.NoError(t, err)
 
 	clusterOverridePolicyJSON, err := updatePolicyJSON(templatePolicyBytes, []string{}, []string{}, "release-reg.io/image/release", clusterScopePolicies)
@@ -2758,6 +2758,44 @@ func TestUpdateNamespacedPolicyJSONs(t *testing.T) {
 	for namespace, v := range got {
 		require.JSONEq(t, string(expectRet[namespace]), string(v))
 	}
+}
+
+func TestPolicyCertificateLifecycle(t *testing.T) {
+	cluster := clusterImagePolicyTestCRs()["test-cr3"]
+	cluster.Spec.Scopes = []apicfgv1.ImageScope{"a.example.com", "b.example.com"}
+	local := imagePolicyTestCRs()["test-cr4"]
+	local.Spec.Scopes = []apicfgv1.ImageScope{"local.example.com"}
+	pki := cluster.Spec.Policy.RootOfTrust.PKI
+	pki.CertificateAuthorityIntermediatesData = nil
+	local.Spec.Policy.RootOfTrust.PKI.CertificateAuthorityIntermediatesData = nil
+	render := func(clusterPolicies []*apicfgv1.ClusterImagePolicy, localPolicies []*apicfgv1.ImagePolicy) []generatedConfigFile {
+		t.Helper()
+		certs := make(policyCertificates)
+		_, _, err := getValidScopePolicies(clusterPolicies, localPolicies, nil, certs)
+		require.NoError(t, err)
+		return certs.files()
+	}
+
+	global := []*apicfgv1.ClusterImagePolicy{&cluster}
+	namespaced := []*apicfgv1.ImagePolicy{&local}
+	original := render(global, namespaced)
+	require.Len(t, original, 1)
+	assert.Equal(t, pki.CertificateAuthorityRootsData, original[0].data)
+	assert.Equal(t, original, render(nil, namespaced))
+
+	pki.CertificateAuthorityRootsData = []byte("rotated")
+	both := render(global, namespaced)
+	require.Len(t, both, 2)
+	assert.Less(t, both[0].filePath, both[1].filePath)
+	assert.Contains(t, both, original[0])
+	rotated := render(global, nil)
+	require.Len(t, rotated, 1)
+	assert.NotEqual(t, original[0].filePath, rotated[0].filePath)
+	assert.Equal(t, []byte("rotated"), rotated[0].data)
+
+	local.Spec.Scopes = []apicfgv1.ImageScope{"a.example.com/child"}
+	assert.Equal(t, rotated, render(global, namespaced), "ignore shadowed policies")
+	assert.Empty(t, render(nil, nil))
 }
 
 func TestImagePolicyConfigFileListDeterministicOrder(t *testing.T) {

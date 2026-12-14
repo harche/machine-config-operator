@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,6 +16,7 @@ import (
 	"k8s.io/klog/v2"
 
 	ctrlcommon "github.com/openshift/machine-config-operator/pkg/controller/common"
+	"github.com/openshift/machine-config-operator/pkg/daemon/constants"
 )
 
 var (
@@ -254,10 +256,40 @@ func writeDropins(u ign3types.Unit, systemdRoot string, isCoreOSVariant bool) er
 	return nil
 }
 
+type policyCertOrder int
+
+const (
+	policyCertsFirst policyCertOrder = iota
+	policyCertsLast
+)
+
+// orderPolicyCerts keeps unrelated files in their original order. Ignition merges
+// an existing policy.json in place, so the rendered order can put it ahead of
+// its new CA bundle. Publish bundles first and remove stale bundles last.
+func orderPolicyCerts(files []ign3types.File, order policyCertOrder) []ign3types.File {
+	isCert := func(f ign3types.File) bool {
+		return filepath.Dir(f.Path) == constants.ImagePolicyCertsDir
+	}
+	if !slices.ContainsFunc(files, isCert) {
+		return files
+	}
+
+	ordered := make([]ign3types.File, 0, len(files))
+	certsFirst := order == policyCertsFirst
+	for _, wantCert := range []bool{certsFirst, !certsFirst} {
+		for _, file := range files {
+			if isCert(file) == wantCert {
+				ordered = append(ordered, file)
+			}
+		}
+	}
+	return ordered
+}
+
 // writeFiles writes the given files to disk.
 // it doesn't fetch remote files and expects a flattened config file.
 func writeFiles(files []ign3types.File, skipCertificateWrite bool) error {
-	for _, file := range files {
+	for _, file := range orderPolicyCerts(files, policyCertsFirst) {
 		if skipCertificateWrite && file.Path == caBundleFilePath {
 			// TODO remove this special case once we have a better way to do this
 			klog.V(4).Infof("Skipping file %s during writeFiles", caBundleFilePath)

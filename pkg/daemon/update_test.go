@@ -604,6 +604,31 @@ func TestDropinCheck(t *testing.T) {
 
 // Test to see if the correct action is calculated given a machineconfig diff
 // i.e. whether we need to reboot and what actions need to be taken if no reboot is needed
+func TestImagePolicyCertOrder(t *testing.T) {
+	policy := ctrlcommon.NewIgnFile(constants.ContainerRegistryPolicyPath, "policy")
+	nsPolicy := ctrlcommon.NewIgnFile(constants.CrioPoliciesDir+"/example.json", "namespaced policy")
+	a := ctrlcommon.NewIgnFile(constants.ImagePolicyCertsDir+"/a.pem", "first")
+	b := ctrlcommon.NewIgnFile(constants.ImagePolicyCertsDir+"/b.pem", "second")
+	other := ctrlcommon.NewIgnFile(constants.ImagePolicyCertsDir+"-other/file.pem", "unrelated")
+	files := []ign3types.File{policy, a, other, b, nsPolicy}
+
+	assert.Equal(t, []ign3types.File{a, b, policy, other, nsPolicy}, orderPolicyCerts(files, policyCertsFirst))
+	assert.Equal(t, []ign3types.File{policy, other, nsPolicy, a, b}, orderPolicyCerts(files, policyCertsLast))
+	assert.Equal(t, []ign3types.File{policy, a, other, b, nsPolicy}, files, "do not mutate the input used for rollback")
+	assert.Equal(t, files[:1], orderPolicyCerts(files[:1], policyCertsFirst))
+	assert.Nil(t, orderPolicyCerts(nil, policyCertsLast))
+}
+
+func TestImagePolicyCertReload(t *testing.T) {
+	paths := []string{"/etc/containers/image-policy-certs.d/bundle.pem"}
+	assert.Equal(t, []string{postConfigChangeActionReloadCrio}, calculatePostConfigChangeActionFromMCDiffs(paths))
+	policies := apihelpers.MergeClusterPolicies(opv1.NodeDisruptionPolicyConfig{})
+	actions := calculatePostConfigChangeNodeDisruptionActionFromMCDiffs(false, paths, nil, policies)
+	require.Len(t, actions, 1)
+	assert.Equal(t, opv1.ReloadStatusAction, actions[0].Type)
+	assert.Equal(t, opv1.NodeDisruptionPolicyServiceName("crio.service"), actions[0].Reload.ServiceName)
+}
+
 func TestCalculatePostConfigChangeAction(t *testing.T) {
 	files := map[string]ign3types.File{
 		"pullsecret1":     ctrlcommon.NewIgnFile("/var/lib/kubelet/config.json", "kubelet conf 1\n"),

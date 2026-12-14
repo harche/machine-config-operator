@@ -119,6 +119,9 @@ const (
 	// changes to registries.d will cause a crio reload
 	SigstoreRegistriesConfigDir = "/etc/containers/registries.d"
 
+	// ImagePolicyCertsDir holds the CA bundles referenced by image signature policies.
+	ImagePolicyCertsDir = "/etc/containers/image-policy-certs.d"
+
 	// changes to /etc/crio/policies will cause a crio reload
 	CrioPoliciesDir = "/etc/crio/policies"
 

@@ -1016,7 +1016,8 @@ func (ctrl *Controller) syncImageConfig(key string) error {
 		}
 	}
 
-	if clusterScopePolicies, scopeNamespacePolicies, err = getValidScopePolicies(clusterImagePolicies, imagePolicies, ctrl); err != nil {
+	certs := make(policyCertificates)
+	if clusterScopePolicies, scopeNamespacePolicies, err = getValidScopePolicies(clusterImagePolicies, imagePolicies, ctrl, certs); err != nil {
 		return err
 	}
 
@@ -1047,7 +1048,7 @@ func (ctrl *Controller) syncImageConfig(key string) error {
 		if err := retry.RetryOnConflict(updateBackoff, func() error {
 			registriesIgn, err := registriesConfigIgnition(ctrl.templatesDir, controllerConfig, role, releaseImage,
 				imgcfg.Spec.RegistrySources.InsecureRegistries, registriesBlocked, policyBlocked, allowedRegs,
-				imgcfg.Spec.RegistrySources.ContainerRuntimeSearchRegistries, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, ctrl.fgHandler)
+				imgcfg.Spec.RegistrySources.ContainerRuntimeSearchRegistries, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, certs, ctrl.fgHandler)
 			if err != nil {
 				return err
 			}
@@ -1226,7 +1227,7 @@ func registriesConfigIgnition(templateDir string, controllerConfig *mcfgv1.Contr
 	insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs []string,
 	icspRules []*apioperatorsv1alpha1.ImageContentSourcePolicy, idmsRules []*apicfgv1.ImageDigestMirrorSet, itmsRules []*apicfgv1.ImageTagMirrorSet,
 	clusterScopePolicies map[string]signature.PolicyRequirements, scopeNamespacePolicies map[string]map[string]signature.PolicyRequirements,
-	fgHandler ctrlcommon.FeatureGatesHandler,
+	certs policyCertificates, fgHandler ctrlcommon.FeatureGatesHandler,
 ) (*ign3types.Config, error) {
 	var (
 		registriesTOML               []byte
@@ -1279,11 +1280,12 @@ func registriesConfigIgnition(templateDir string, controllerConfig *mcfgv1.Contr
 		}
 	}
 
-	generatedConfigFileList := []generatedConfigFile{
-		{filePath: registriesConfigPath, data: registriesTOML},
-		{filePath: policyConfigPath, data: policyJSON},
-		{filePath: sigstoreRegistriesConfigFilePath, data: sigstoreRegistriesConfigYaml},
-	}
+	// The daemon enforces certificate write order after Ignition merges the configs.
+	generatedConfigFileList := append(certs.files(),
+		generatedConfigFile{filePath: registriesConfigPath, data: registriesTOML},
+		generatedConfigFile{filePath: policyConfigPath, data: policyJSON},
+		generatedConfigFile{filePath: sigstoreRegistriesConfigFilePath, data: sigstoreRegistriesConfigYaml},
+	)
 	generatedImagePolicyConfigFileList := imagePolicyConfigFileList(namespacedPolicyJSONs)
 	generatedConfigFileList = append(generatedConfigFileList, generatedImagePolicyConfigFileList...)
 	if searchRegs != nil {
@@ -1296,12 +1298,12 @@ func registriesConfigIgnition(templateDir string, controllerConfig *mcfgv1.Contr
 
 // getValidScopePolicies returns a map[scope]policyRequirement from ClusterImagePolicy, a map[scope][namespace]policyRequirement from ImagePolicy CRs.
 // It skips ImagePolicy scopes that conflict with ClusterImagePolicy scopes and logs the conflicting scopes in the ImagePolicy Status.
-func getValidScopePolicies(clusterImagePolicies []*apicfgv1.ClusterImagePolicy, imagePolicies []*apicfgv1.ImagePolicy, ctrl *Controller) (map[string]signature.PolicyRequirements, map[string]map[string]signature.PolicyRequirements, error) {
+func getValidScopePolicies(clusterImagePolicies []*apicfgv1.ClusterImagePolicy, imagePolicies []*apicfgv1.ImagePolicy, ctrl *Controller, certs policyCertificates) (map[string]signature.PolicyRequirements, map[string]map[string]signature.PolicyRequirements, error) {
 	clusterScopePolicies := make(map[string]signature.PolicyRequirements)
 	namespacePolicies := make(map[string]map[string]signature.PolicyRequirements)
 
 	for _, clusterImagePolicy := range clusterImagePolicies {
-		sigstoreSignedPolicyItem, err := policyItemFromSpec(clusterImagePolicy.Spec.Policy)
+		sigstoreSignedPolicyItem, err := policyItemFromSpec(clusterImagePolicy.Spec.Policy, certs)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -1313,10 +1315,7 @@ func getValidScopePolicies(clusterImagePolicies []*apicfgv1.ClusterImagePolicy, 
 
 	for _, imagePolicy := range imagePolicies {
 		namespace := imagePolicy.ObjectMeta.Namespace
-		sigstoreSignedPolicyItem, err := policyItemFromSpec(imagePolicy.Spec.Policy)
-		if err != nil {
-			return nil, nil, err
-		}
+		var sigstoreSignedPolicyItem signature.PolicyRequirement
 		// skip adding scope to namespacePolicies if it conflicting with clusterimagepolicy scopes
 		// but collect conflictScopes for status update
 		var conflictScopes []string
@@ -1328,6 +1327,14 @@ func getValidScopePolicies(clusterImagePolicies []*apicfgv1.ClusterImagePolicy, 
 					conflictScopes = append(conflictScopes, scopeStr)
 					continue outerScope
 				}
+			}
+			// A fully shadowed policy must not contribute any certificate files.
+			if sigstoreSignedPolicyItem == nil {
+				item, err := policyItemFromSpec(imagePolicy.Spec.Policy, certs)
+				if err != nil {
+					return nil, nil, err
+				}
+				sigstoreSignedPolicyItem = item
 			}
 			if _, ok := namespacePolicies[scopeStr]; !ok {
 				namespacePolicies[scopeStr] = make(map[string]signature.PolicyRequirements)
@@ -1377,7 +1384,8 @@ func RunImageBootstrap(templateDir string, controllerConfig *mcfgv1.ControllerCo
 		err                                                                     error
 	)
 
-	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies(clusterImagePolicies, imagePolicies, nil)
+	certs := make(policyCertificates)
+	clusterScopePolicies, scopeNamespacePolicies, err := getValidScopePolicies(clusterImagePolicies, imagePolicies, nil, certs)
 	if err != nil {
 		return nil, err
 	}
@@ -1403,7 +1411,7 @@ func RunImageBootstrap(templateDir string, controllerConfig *mcfgv1.ControllerCo
 			return nil, err
 		}
 		registriesIgn, err := registriesConfigIgnition(templateDir, controllerConfig, role, controllerConfig.Spec.ReleaseImage,
-			insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, fgHandler)
+			insecureRegs, registriesBlocked, policyBlocked, allowedRegs, searchRegs, icspRules, idmsRules, itmsRules, clusterScopePolicies, scopeNamespacePolicies, certs, fgHandler)
 		if err != nil {
 			return nil, err
 		}
